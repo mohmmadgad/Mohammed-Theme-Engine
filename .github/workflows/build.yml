@@ -8,7 +8,6 @@ on:
 jobs:
   build:
     runs-on: ubuntu-latest
-
     steps:
       - name: Checkout
         uses: actions/checkout@v4
@@ -27,36 +26,52 @@ jobs:
       - name: Extract Project
         run: |
           ZIP=$(find . -maxdepth 2 -name "*.zip" | head -n 1)
-          mkdir extracted
+          echo "ZIP=$ZIP"
+          mkdir -p extracted
           unzip -q "$ZIP" -d extracted
           PROJECT=$(find extracted -name settings.gradle.kts -printf '%h\n' | head -n 1)
+          if [ -z "$PROJECT" ]; then PROJECT=$(find extracted -name settings.gradle -printf '%h\n' | head -n 1); fi
+          echo "PROJECT=$PROJECT"
           echo "PROJECT=$PROJECT" >> $GITHUB_ENV
+          find extracted -maxdepth 3 | head -n 100
 
-      - name: Fix Google Repository
+      - name: Fix Project
         run: |
           python3 - << 'PY'
-          import os, pathlib, re
-          p = pathlib.Path(os.environ["PROJECT"]) / "settings.gradle.kts"
-          t = p.read_text() if p.exists() else ""
-          if "pluginManagement" not in t:
-              t = "pluginManagement {\n    repositories {\n        google()\n        mavenCentral()\n        gradlePluginPortal()\n    }\n}\n" + t
-          elif "google()" not in t.split("dependencyResolutionManagement")[0]:
-              t = re.sub(r"(pluginManagement\s*\{.*?repositories\s*\{)", r"\1\n        google()\n        mavenCentral()", t, count=1, flags=re.S)
-          if "dependencyResolutionManagement" not in t:
-              t += "\ndependencyResolutionManagement {\n    repositories {\n        google()\n        mavenCentral()\n    }\n}\n"
-          else:
-              part = t.split("dependencyResolutionManagement", 1)[1]
-              if "google()" not in part:
-                  t = re.sub(r"(dependencyResolutionManagement\s*\{.*?repositories\s*\{)", r"\1\n        google()\n        mavenCentral()", t, count=1, flags=re.S)
-          p.write_text(t)
-          print(p.read_text())
+          import os, pathlib
+          project = pathlib.Path(os.environ["PROJECT"])
+          repos = "google()\n        mavenCentral()\n        gradlePluginPortal()\n        maven { url = uri(\"https://jitpack.io\") }\n        maven { url = uri(\"https://api.xposed.info/\") }"
+          settings = project / "settings.gradle.kts"
+          if settings.exists():
+              t = settings.read_text()
+              # نشيل أي pluginManagement و dependencyResolutionManagement قديمة ونحط واحدة سليمة
+              import re
+              t = re.sub(r"pluginManagement\s*\{(?:[^{}]|\{[^{}]*\})*\}", "", t)
+              t = re.sub(r"dependencyResolutionManagement\s*\{(?:[^{}]|\{[^{}]*\})*\}", "", t)
+              header = f"pluginManagement {{\n    repositories {{\n        {repos}\n    }}\n}}\n"
+              footer = f"\ndependencyResolutionManagement {{\n    repositories {{\n        {repos}\n    }}\n}}\n"
+              settings.write_text(header + t.strip() + footer)
+              print(settings.read_text())
+          # local.properties
+          sdk = os.environ.get("ANDROID_HOME") or os.environ.get("ANDROID_SDK_ROOT") or "/usr/local/lib/android/sdk"
+          (project / "local.properties").write_text(f"sdk.dir={sdk}\n")
+          # gradle.properties
+          gp = project / "gradle.properties"
+          old = gp.read_text() if gp.exists() else ""
+          for line in ["android.useAndroidX=true", "android.nonTransitiveRClass=true", "org.gradle.jvmargs=-Xmx2048m"]:
+              if line.split("=")[0] not in old:
+                  old += "\n" + line
+          gp.write_text(old)
           PY
+          yes | $ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager --licenses > /dev/null 2>&1 || true
 
       - name: Build APK
-        run: gradle -p "$PROJECT" assembleDebug --no-daemon
+        run: gradle -p "$PROJECT" assembleDebug --no-daemon --stacktrace
 
       - name: Upload APK
+        if: success()
         uses: actions/upload-artifact@v4
         with:
           name: Mohammed-Theme-Engine-APK
-          path: extracted/**/app/build/outputs/apk/debug/*.apk
+          path: extracted/**/build/outputs/apk/**/*.apk
+          if-no-files-found: warn
