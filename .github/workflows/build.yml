@@ -32,7 +32,7 @@ jobs:
           unzip -q "$ZIP" -d extracted
           PROJECT=$(find extracted -name settings.gradle.kts -printf '%h\n' | head -n 1)
           echo "PROJECT=$PROJECT" >> $GITHUB_ENV
-      - name:       - name: Fix Google Repository
+      - name: Fix Google Repository
         run: |
           python3 - << 'PY'
           import os, pathlib, re
