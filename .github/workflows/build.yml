@@ -32,7 +32,20 @@ jobs:
           unzip -q "$ZIP" -d extracted
           PROJECT=$(find extracted -name settings.gradle.kts -printf '%h\n' | head -n 1)
           echo "PROJECT=$PROJECT" >> $GITHUB_ENV
-
+      - name: Fix Google Repository
+        run: |
+          python3 - << 'PY'
+          import os, pathlib, re
+          p = pathlib.Path(os.environ["PROJECT"]) / "settings.gradle.kts"
+          t = p.read_text() if p.exists() else ""
+          if "google()" not in t:
+              if "pluginManagement" in t:
+                  t = re.sub(r"(pluginManagement\s*\{.*?repositories\s*\{)", r"\1\n        google()\n        mavenCentral()", t, count=1, flags=re.S)
+              else:
+                  t = "pluginManagement {\n    repositories {\n        google()\n        mavenCentral()\n        gradlePluginPortal()\n    }\n}\n" + t
+              p.write_text(t)
+          print(p.read_text())
+          PY
       - name: Build APK
         run: gradle -p "$PROJECT" assembleDebug --no-daemon
 
